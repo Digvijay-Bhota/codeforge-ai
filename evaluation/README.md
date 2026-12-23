@@ -1,13 +1,3 @@
 # evaluation/
 
-> **Status: Planned (Phase 5+)**
-
-This directory will contain the agent evaluation harness.
-
-Planned responsibilities:
-- Defining benchmark tasks and expected outcomes
-- Running the agent against benchmarks automatically
-- Measuring success rates, cost, latency, and correctness
-- Tracking regressions across agent versions
-
-Nothing is implemented here yet.
+This folder is a placeholder. Each task gets a simple rule-based score in [`apps/api/app/observability/evaluation.py`](../apps/api/app/observability/evaluation.py). A benchmark harness is not implemented.

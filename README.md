@@ -1,86 +1,75 @@
 # CodeForge AI
 
-> **Status:** Phase 0 — Foundation only. No agents, MCP, sandboxing, GitHub integration, RAG, or autonomous coding are implemented yet.
+[![CI](https://github.com/Digvijay-Bhota/codeforge-ai/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Digvijay-Bhota/codeforge-ai/actions/workflows/ci.yml)
+[![Web](https://github.com/Digvijay-Bhota/codeforge-ai/actions/workflows/web.yml/badge.svg?branch=main)](https://github.com/Digvijay-Bhota/codeforge-ai/actions/workflows/web.yml)
 
-CodeForge AI is an AI software engineering agent platform. The long-term goal is a system that can autonomously understand a repository, plan implementations, write code, run tests, review its own changes, and open pull requests — with full observability, evaluation, and human-in-the-loop controls.
+An AI coding agent you can trigger from a GitHub comment, with a human approving **what it plans to do** and then **exactly what it pushes**.
 
----
+Write `@codeforge` with an instruction on an issue or pull request. CodeForge reads the repository, writes a plan and waits. After the plan is approved it writes the code and runs the tests, then waits again. Only the exact changes a reviewer approves become a branch and a pull request.
 
-## Long-Term Goal
+> **Status: in progress, runs locally, not deployed.** Running a repository's tests is **off by default**. In that default setup, including the Docker Compose stack, a task plans, waits for approval and then stops with `EXECUTION_UNAVAILABLE` before writing any code. Code generation, testing and publishing need a worker host prepared for the [Docker](docs/security/docker-test-executor.md) or [gVisor](docs/security/gvisor-test-executor.md) test executor.
 
-| Capability | Status |
-|---|---|
-| Connect to GitHub repositories | 🔜 Planned |
-| Understand repository structure & code | 🔜 Planned |
-| Analyse software-engineering tasks/issues | 🔜 Planned |
-| Generate implementation plans | 🔜 Planned |
-| Modify code inside an isolated sandbox | 🔜 Planned |
-| Run tests and validation | 🔜 Planned |
-| Review its own changes | 🔜 Planned |
-| Create pull requests | 🔜 Planned |
-| MCP-based tool integrations | 🔜 Planned |
-| Observability, evaluation & human approval gates | 🔜 Planned |
+## How a task flows
 
----
-
-## Phase 0 — What Is Actually Built
-
-- **FastAPI** REST API with a clean application factory
-- Health endpoints at `GET /health` and `GET /api/v1/health`
-- **Pydantic Settings** configuration layer (environment-variable driven, no hard-coded secrets)
-- **Docker Compose** stack — `api`, `postgres` (with persistent volume), `redis`
-- **pytest** test suite covering both health endpoints
-- **Ruff** linting and **mypy** type-checking
-- **GitHub Actions** CI pipeline
-
----
-
-## Architecture Direction
-
-```
-codeforge-ai/
-├── apps/api/          ← FastAPI backend (this phase)
-├── apps/web/          ← Review console: sign in, follow tasks, approve publication
-├── agents/            ← Agent runtime (future)
-├── mcp/               ← MCP tool servers (future)
-├── sandbox/           ← Isolated code execution (future)
-├── indexing/          ← Repository indexing / RAG (future)
-├── evaluation/        ← Agent evaluation harness (future)
-├── infra/             ← Infrastructure-as-code (future)
-└── docs/              ← Architecture, security, decisions
+```mermaid
+flowchart TD
+    A["@codeforge comment on GitHub"] --> B["Webhook API<br/>verifies signature and write access"]
+    B --> C["Outbox and Redis queue"]
+    C --> D["Worker: clone read-only,<br/>analyse, plan"]
+    D --> E{"Reviewer approves<br/>the plan?"}
+    E -- no --> X["Cancelled"]
+    E -- yes --> G{"Test executor<br/>available?"}
+    G -- no --> U["Stops: EXECUTION_UNAVAILABLE"]
+    G -- yes --> F["Coding agent writes changes,<br/>tests run in a container"]
+    F --> H{"Reviewer approves<br/>the exact changes?"}
+    H -- no --> X
+    H -- yes --> I["Branch, commit,<br/>pull request"]
 ```
 
-The API is intentionally minimal. Each future capability lives in its own top-level package so it can be developed, tested, and deployed independently.
+## Engineering highlights
 
----
-
-## Technology Stack
-
-| Layer | Technology |
+| Problem | How CodeForge handles it |
 |---|---|
-| Language | Python 3.12 |
-| API framework | FastAPI |
-| Validation | Pydantic v2 |
-| Configuration | pydantic-settings |
-| Database | PostgreSQL 16 |
-| Cache / broker | Redis 7 |
-| Containers | Docker / Docker Compose |
-| Testing | pytest + httpx |
-| Linting | Ruff |
-| Type-checking | mypy |
-| CI | GitHub Actions |
+| Generated code must not reach a repository unreviewed | The publication approval is bound to a SHA-256 digest of every file, the commit message and the pull request text, and is checked again before pushing |
+| A reviewer may lose access between approving and publishing | Write access is asked of GitHub again, without the cache, before each remote step |
+| Broad GitHub tokens are risky | GitHub App installation tokens limited to one repository and the permissions that step needs; generation gets read-only access |
+| A repository's tests are untrusted code | They run on a filtered copy of the workspace in a hardened Docker or gVisor container, or not at all, with no silent fallback to the host. A `host_unsafe` mode exists for development and test environments only |
+| Messages get lost when a service restarts | Transactional outbox, job leases with heartbeats, and recovery of stale jobs |
+| GitHub may deliver a webhook twice | Delivery IDs are unique, so a redelivery does not create a second task |
+| Secrets can leak through errors and logs | Failure text is redacted before it is stored or sent to GitHub |
 
----
+The coding agent is built on the OpenAI Agents SDK. Its file and Git tools go through a permission-checked registry in [`apps/api/app/mcp`](apps/api/app/mcp).
 
-## Local Development
+## Review console
 
-### Prerequisites
+[`apps/web`](apps/web) is a React console where a reviewer signs in with GitHub, follows each task's progress and activity, reads the proposed plan, opens every changed file and approves or rejects. It holds no authority of its own: the API makes every decision.
 
-- Python 3.12+
-- Docker & Docker Compose
-- Node.js 20+ (only to develop the console outside Docker)
+## Tech stack
 
-### Run with Docker Compose
+| Area | Tools |
+|---|---|
+| API and worker | Python 3.12, FastAPI, Pydantic, SQLAlchemy, Alembic |
+| AI | OpenAI Agents SDK, Model Context Protocol SDK |
+| Data and queue | PostgreSQL 16, Redis 7 |
+| Web console | React 18, TypeScript, Vite |
+| Isolation | Docker, gVisor |
+| Quality | pytest, Vitest, Ruff, mypy, ESLint, Bandit, GitHub Actions |
+
+## Project layout
+
+```
+apps/api/    FastAPI app, worker, outbox dispatcher, agents, tests
+apps/web/    Review console
+sandbox/     Test executor image and gVisor tests
+docs/        Deployment, task flow and security notes
+infra/       Operational scripts
+```
+
+The other top-level folders are placeholders; each one's README says where the code actually lives.
+
+## Run it locally
+
+You need Docker with Docker Compose. Python 3.12 and Node.js 20+ are only needed to work outside Docker.
 
 ```bash
 # Create .env (never overwrites an existing one)
@@ -89,113 +78,45 @@ cp -n .env.example .env
 # Set POSTGRES_PASSWORD, REDIS_PASSWORD and JWT_SECRET_KEY in .env, each a separate value from:
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 
-# Start all services
 docker compose up --build -d
+
+# First run: create the database tables
+docker compose exec api alembic upgrade head
 ```
 
-The review console is at `http://localhost:3000`, and the API at `http://localhost:8000`. Both are
-bound to 127.0.0.1 only. The Compose stack is for local development only and is not a production
-deployment; PostgreSQL and Redis are reachable only inside the Compose network. For GitHub sign-in,
-health checks and the full procedure, see [docs/deployment.md](docs/deployment.md#local-setup-step-by-step).
+The console is at `http://localhost:3000` and the API at `http://localhost:8000`, both bound to 127.0.0.1 only. The Compose stack is for local development only and is not a production deployment.
 
-### Run the API locally (without Docker)
+Signing in needs a GitHub OAuth App, repository tasks need a GitHub App, and planning needs an OpenAI API key. The [deployment guide](docs/deployment.md#local-setup-step-by-step) covers each step.
 
-```bash
-cd apps/api
+## Tests
 
-# Create and activate a virtual environment
-python -m venv .venv
-source .venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Run the server
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
----
-
-## Testing
+CI runs more than 1,800 API tests and 180 web tests, plus linting, type checks, migrations and security scans.
 
 ```bash
-cd apps/api
-
-# Install dependencies (if not already done)
-pip install -r requirements.txt
-
-# Run tests from the repository root
-cd ../..
+# API tests: use a PostgreSQL and Redis that may be wiped
+pip install -r apps/api/requirements.txt
 pytest
-```
 
-The tests need a PostgreSQL and a Redis they may wipe: `TEST_DATABASE_URL` or
-`DATABASE_URL` (default `postgresql+asyncpg://codeforge:codeforge@localhost:5433/codeforge`)
-and `REDIS_URL`. Never point them at a database whose data you need.
-
-**End-to-end workflow test.** `apps/api/tests/e2e/test_comment_to_approval.py`
-takes a signed `@codeforge` issue comment through the webhook, authorization,
-the outbox, the worker's planning, the approval API and the execution gate
-(`EXECUTION_UNAVAILABLE`), using CodeForge's real code throughout. Only the
-external services are replaced: GitHub's REST API by a local HTTP server
-(`tests/e2e/fake_github.py`), github.com's git transport by a local repository,
-and OpenAI by an in-memory client. It needs no API keys or network, and
-spends no model credit. CI runs it as its own step:
-
-```bash
+# End-to-end: signed comment to plan approval to the execution gate
 pytest apps/api/tests/e2e
+
+# Web console
+cd apps/web && npm ci && npm test
 ```
 
-It does not replace a live check with a real GitHub App and model.
+The end-to-end test runs CodeForge's own code with GitHub and OpenAI replaced by local stand-ins, so it needs no keys and spends no model credit. It is not a live check against a real GitHub App and model. See [the task flow guide](docs/operations/github-task-flow.md#tests-and-what-they-need) for test settings.
 
----
+## Not done yet
 
-## Linting & Type-Checking
+- A hosted deployment.
+- Test execution inside the Compose stack.
+- Automatic repair after failing tests: the loop exists but stays off until a stronger sandbox is available.
+- Code search by embeddings; repository analysis is rule-based today.
+- A benchmark harness for measuring agent quality.
 
-```bash
-# Lint
-ruff check apps/api/app apps/api/tests
+## Documentation
 
-# Type-check
-mypy apps/api/app
-```
-
----
-
-## Roadmap
-
-| Phase | Focus |
-|---|---|
-| **Phase 0** ✅ | Monorepo foundation, FastAPI skeleton, Docker Compose, CI |
-| Phase 1 | Database models, Alembic migrations, SQLAlchemy session management |
-| Phase 2 | GitHub App integration (read-only), repository indexing |
-| Phase 3 | Agent runtime, task planning, sandboxed code execution |
-| Phase 4 | MCP tool integrations |
-| Phase 5 | Observability, evaluation, human approval gates |
-| Phase 6 | Pull request creation, autonomous coding loop |
-
----
-
-## Authentication & Authorization (Phase 10B.1)
-
-- **GitHub OAuth Login**: Interactive developer login starts at `GET /api/v1/auth/github/login` and exchanges codes at `GET /api/v1/auth/github/callback`. Single-use, cryptographically secure state parameters prevent CSRF and open redirects.
-- **CodeForge Session JWTs**: HMAC-SHA256 signed session tokens authenticate developer requests via `Authorization: Bearer <token>`.
-- **Repository Authorization**: Developers can only view or manage tasks for repositories where they have valid collaborator permissions (read/write/admin) under an active GitHub App installation.
-- **Audit & Identity Integrity**: Tasks track `creator_id` referencing durable users, while approvals and rejections strictly capture the authenticated GitHub identity.
-
----
-
-## Security
-
-- No secrets are committed to this repository.
-- `.env` is in `.gitignore`. Use `.env.example` as a template.
-- JWT secrets must be at least 32 characters in production and not contain default placeholder text.
-
----
-
-## Contributing
-
-See [`docs/decisions/README.md`](docs/decisions/README.md) for architectural decision records.
-
-## Deployment & Production Operations
-See [docs/deployment.md](docs/deployment.md) for full operational runbooks.
+- [Deployment and operations](docs/deployment.md)
+- [From a GitHub comment to a finished task](docs/operations/github-task-flow.md)
+- [Publication approval](docs/security/publication-approval.md)
+- [Security notes](docs/security/README.md)
