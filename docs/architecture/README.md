@@ -1,5 +1,7 @@
 # Architecture — CodeForge AI
 
+> These notes were written phase by phase and describe the orchestration layer. For the current path through the whole system, including the queue, approvals and publishing, see [from a GitHub comment to a finished task](../operations/github-task-flow.md).
+
 ## Execution Lifecycle (Phase 5)
 
 ```

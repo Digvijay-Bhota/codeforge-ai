@@ -1,14 +1,3 @@
 # agents/
 
-> **Status: Planned (Phase 3+)**
-
-This directory will contain the CodeForge AI agent runtime.
-
-Planned responsibilities:
-- Task decomposition and planning
-- Code generation and editing loop
-- Self-review and validation cycle
-- Integration with sandbox execution environment
-- Multi-agent orchestration (if adopted)
-
-Nothing is implemented here yet.
+This folder is a placeholder. The agent code lives in [`apps/api/app/agents`](../apps/api/app/agents) and the workflow that runs it in [`apps/api/app/orchestration`](../apps/api/app/orchestration).
